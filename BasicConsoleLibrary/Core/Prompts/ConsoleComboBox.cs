@@ -1,7 +1,12 @@
-﻿namespace BasicConsoleLibrary.Core.Prompts;
+namespace BasicConsoleLibrary.Core.Prompts;
 public class ConsoleComboBox(BasicList<string> options, bool allowCustom = false, int pageSize = 5) : IPrompt<string?>
 {
     private readonly List<string> _options = [.. options.OrderBy(x => x)];
+    /// <summary>
+    /// When set, suggestions appear only while the input starts with this prefix.
+    /// </summary>
+    public string? SuggestionPrefix { get; init; }
+
     public int PageSize { get; set; } = pageSize;
     public string PromptString { get; set; } = "Select:  ";
     public Style PromptStyle { get; set; } = Style.Plain;
@@ -34,7 +39,8 @@ public class ConsoleComboBox(BasicList<string> options, bool allowCustom = false
         int inputLine = Console.CursorTop;
 
         var filtered = GetFiltered(input.ToString());
-        RenderSuggestions(filtered, selectedIndex, visibleStart, inputLine, PromptString, input.ToString(), isGhostActive);
+        int renderedRows = 0;
+        RenderCurrentSuggestions();
         while (true)
         {
             var key = Console.ReadKey(intercept: true);
@@ -42,7 +48,7 @@ public class ConsoleComboBox(BasicList<string> options, bool allowCustom = false
             switch (key.Key)
             {
                 case ConsoleKey.Backspace:
-                    if (isGhostActive && allowCustom)
+                    if (isGhostActive && allowCustom && string.IsNullOrEmpty(SuggestionPrefix))
                     {
                         isGhostActive = false;
                         ghostJustCancelled = true;
@@ -74,6 +80,12 @@ public class ConsoleComboBox(BasicList<string> options, bool allowCustom = false
                     }
 
                     var filteredEnter = GetFiltered(input.ToString());
+
+                    if (allowCustom && string.Equals(input.ToString(), SuggestionPrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        Console.Clear();
+                        return input.ToString();
+                    }
 
                     if (filteredEnter.Count > 0 && isGhostActive)
                     {
@@ -157,7 +169,17 @@ public class ConsoleComboBox(BasicList<string> options, bool allowCustom = false
             ClearCurrentConsoleLine();
             WritePrompt(input.ToString());
 
-            RenderSuggestions(filtered, selectedIndex, visibleStart, inputLine, PromptString, input.ToString(), isGhostActive);
+            RenderCurrentSuggestions();
+        }
+
+        void RenderCurrentSuggestions()
+        {
+            int visibleRows = string.IsNullOrEmpty(SuggestionPrefix)
+                ? PageSize
+                : Math.Min(PageSize, Math.Max(0, filtered.Count - visibleStart));
+            int rowsToRedraw = Math.Max(renderedRows, visibleRows);
+            RenderSuggestions(filtered, selectedIndex, visibleStart, inputLine, PromptString, input.ToString(), isGhostActive, rowsToRedraw);
+            renderedRows = visibleRows;
         }
     }
 
@@ -177,12 +199,17 @@ public class ConsoleComboBox(BasicList<string> options, bool allowCustom = false
     }
     private List<string> GetFiltered(string filter)
     {
+        if (!string.IsNullOrEmpty(SuggestionPrefix) && !filter.StartsWith(SuggestionPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return [];
+        }
+
         return [.. _options
             .Where(x => x.StartsWith(filter, StringComparison.OrdinalIgnoreCase))
             .Take(100)];
     }
 
-    private void RenderSuggestions(List<string> options, int selectedIndex, int visibleStart, int inputLine, string prompt, string input, bool isGhostActive)
+    private void RenderSuggestions(List<string> options, int selectedIndex, int visibleStart, int inputLine, string prompt, string input, bool isGhostActive, int rowsToRedraw)
     {
         int suggestionStartLine = inputLine + 1;
 
@@ -200,7 +227,7 @@ public class ConsoleComboBox(BasicList<string> options, bool allowCustom = false
         }
 
         // Render suggestion list
-        for (int i = 0; i < PageSize; i++)
+        for (int i = 0; i < rowsToRedraw; i++)
         {
             Console.SetCursorPosition(0, suggestionStartLine + i);
             ClearCurrentConsoleLine();
@@ -223,13 +250,6 @@ public class ConsoleComboBox(BasicList<string> options, bool allowCustom = false
             {
                 AnsiConsole.Write(prefix + options[optionIndex]);
             }
-        }
-
-        // Clear unused lines
-        for (int i = options.Count - visibleStart; i < PageSize; i++)
-        {
-            Console.SetCursorPosition(0, suggestionStartLine + i);
-            ClearCurrentConsoleLine();
         }
 
         // Restore cursor

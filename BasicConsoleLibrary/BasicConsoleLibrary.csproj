@@ -8,8 +8,8 @@
     <RunPostBuildAppCondition Condition="'$(Configuration)' == 'Release'">true</RunPostBuildAppCondition>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Musictopia2.CommonBasicLibraries" Version="11.0.1" />
-    <PackageReference Include="Musictopia2.JsonDeserializeResourceSourceGenerator" Version="1.0.1" PrivateAssets="all" />
+    <PackageReference Include="Musictopia2.CommonBasicLibraries" Version="11.0.12" />
+    <PackageReference Include="Musictopia2.JsonDeserializeResourceSourceGenerator" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
     <AdditionalFiles Include="Resources\FigletListClass.json" />
