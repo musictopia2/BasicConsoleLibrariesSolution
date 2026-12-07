@@ -8,7 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\BasicConsoleLibrary\BasicConsoleLibrary.csproj" />
+    <ProjectReference Include="..\..\BasicConsoleLibrary\BasicConsoleLibrary.csproj" />
   </ItemGroup>
 
 </Project>

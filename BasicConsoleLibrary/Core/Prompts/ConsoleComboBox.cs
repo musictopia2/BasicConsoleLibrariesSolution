@@ -6,6 +6,9 @@ public class ConsoleComboBox(BasicList<string> options, bool allowCustom = false
     /// When set, suggestions appear only while the input starts with this prefix.
     /// </summary>
     public string? SuggestionPrefix { get; init; }
+    public IReadOnlyDictionary<string, string>? SuggestionDescriptions { get; init; }
+
+    private bool UsesPrefixedSuggestions => allowCustom && !string.IsNullOrEmpty(SuggestionPrefix);
 
     public int PageSize { get; set; } = pageSize;
     public string PromptString { get; set; } = "Select:  ";
@@ -63,6 +66,12 @@ public class ConsoleComboBox(BasicList<string> options, bool allowCustom = false
                     break;
 
                 case ConsoleKey.Enter:
+                    if (UsesPrefixedSuggestions)
+                    {
+                        FinishPrefixedPrompt();
+                        return input.ToString();
+                    }
+
                     if (string.IsNullOrWhiteSpace(input.ToString()))
                     {
                         if (!allowCustom && selectedIndex == -1)
@@ -80,12 +89,6 @@ public class ConsoleComboBox(BasicList<string> options, bool allowCustom = false
                     }
 
                     var filteredEnter = GetFiltered(input.ToString());
-
-                    if (allowCustom && string.Equals(input.ToString(), SuggestionPrefix, StringComparison.OrdinalIgnoreCase))
-                    {
-                        Console.Clear();
-                        return input.ToString();
-                    }
 
                     if (filteredEnter.Count > 0 && isGhostActive)
                     {
@@ -112,8 +115,11 @@ public class ConsoleComboBox(BasicList<string> options, bool allowCustom = false
                     }
                     if (filtered.Count > 0)
                     {
+                        string completion = UsesPrefixedSuggestions
+                            ? filtered[Math.Max(0, selectedIndex)]
+                            : filtered[0];
                         input.Clear();
-                        input.Append(filtered[0]);
+                        input.Append(completion);
                         selectedIndex = 0;
                         visibleStart = 0;
                     }
@@ -142,6 +148,10 @@ public class ConsoleComboBox(BasicList<string> options, bool allowCustom = false
                     break;
 
                 case ConsoleKey.Escape:
+                    if (UsesPrefixedSuggestions)
+                    {
+                        FinishPrefixedPrompt();
+                    }
                     return null;
 
                 default:
@@ -167,7 +177,7 @@ public class ConsoleComboBox(BasicList<string> options, bool allowCustom = false
 
             Console.SetCursorPosition(0, inputLine);
             ClearCurrentConsoleLine();
-            WritePrompt(input.ToString());
+            WritePrompt(GetDisplayedInput());
 
             RenderCurrentSuggestions();
         }
@@ -178,8 +188,46 @@ public class ConsoleComboBox(BasicList<string> options, bool allowCustom = false
                 ? PageSize
                 : Math.Min(PageSize, Math.Max(0, filtered.Count - visibleStart));
             int rowsToRedraw = Math.Max(renderedRows, visibleRows);
-            RenderSuggestions(filtered, selectedIndex, visibleStart, inputLine, PromptString, input.ToString(), isGhostActive, rowsToRedraw);
-            renderedRows = visibleRows;
+            if (UsesPrefixedSuggestions && rowsToRedraw > 0)
+            {
+                // Scroll when opening suggestions at the bottom of the console buffer.
+                while (inputLine + rowsToRedraw >= Console.BufferHeight && inputLine > 0)
+                {
+                    Console.SetCursorPosition(0, Console.BufferHeight - 1);
+                    Console.WriteLine();
+                    inputLine--;
+                }
+                rowsToRedraw = Math.Min(rowsToRedraw, Math.Max(0, Console.BufferHeight - inputLine - 1));
+            }
+
+            RenderSuggestions(filtered, selectedIndex, visibleStart, inputLine, PromptString, GetDisplayedInput(),
+                isGhostActive && !UsesPrefixedSuggestions, rowsToRedraw);
+            renderedRows = rowsToRedraw == 0 ? 0 : Math.Min(visibleRows, rowsToRedraw);
+        }
+
+        string GetDisplayedInput()
+        {
+            string value = input.ToString();
+            if (!UsesPrefixedSuggestions)
+            {
+                return value;
+            }
+
+            int columns = Math.Max(0, Console.WindowWidth - PromptString.Length - 1);
+            return value.Length > columns ? value[^columns..] : value;
+        }
+
+        void FinishPrefixedPrompt()
+        {
+            for (int row = 1; row <= renderedRows && inputLine + row < Console.BufferHeight; row++)
+            {
+                Console.SetCursorPosition(0, inputLine + row);
+                ClearCurrentConsoleLine();
+            }
+
+            int cursorColumn = Math.Min(Console.BufferWidth - 1, PromptString.Length + GetDisplayedInput().Length);
+            Console.SetCursorPosition(cursorColumn, inputLine);
+            Console.WriteLine();
         }
     }
 
@@ -240,28 +288,47 @@ public class ConsoleComboBox(BasicList<string> options, bool allowCustom = false
 
             string prefix = optionIndex == selectedIndex ? "> " : "  ";
 
+            string option = options[optionIndex];
+            if (SuggestionDescriptions?.TryGetValue(option, out string? description) == true &&
+                !string.IsNullOrWhiteSpace(description))
+            {
+                option = $"{option}  {description}";
+            }
+
+            string line = prefix + option;
+            if (UsesPrefixedSuggestions && line.Length >= Console.WindowWidth)
+            {
+                line = line[..(Console.WindowWidth - 1)];
+            }
+
             if (optionIndex == selectedIndex)
             {
-                Text text = new(prefix + options[optionIndex], SelectedStyle);
+                Text text = new(line, SelectedStyle);
                 AnsiConsole.Write(text);
                 AnsiConsole.ResetColors();
             }
             else
             {
-                AnsiConsole.Write(prefix + options[optionIndex]);
+                AnsiConsole.Write(line);
             }
         }
 
         // Restore cursor
-        Console.SetCursorPosition(prompt.Length + input.Length, inputLine);
+        int cursorColumn = prompt.Length + input.Length;
+        if (UsesPrefixedSuggestions)
+        {
+            cursorColumn = Math.Min(cursorColumn, Console.BufferWidth - 1);
+        }
+        Console.SetCursorPosition(cursorColumn, inputLine);
     }
 
-    private static void ClearCurrentConsoleLine()
+    private void ClearCurrentConsoleLine()
     {
         int currentLine = Console.CursorTop;
         Console.SetCursorPosition(0, currentLine);
 
-        AnsiConsole.Write(new string(' ', Console.WindowWidth)); //taking risk here.
+        int columns = UsesPrefixedSuggestions ? Console.BufferWidth - 1 : Console.WindowWidth;
+        AnsiConsole.Write(new string(' ', columns));
         Console.SetCursorPosition(0, currentLine);
     }
 }
